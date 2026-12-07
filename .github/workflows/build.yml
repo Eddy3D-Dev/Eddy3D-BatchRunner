@@ -17,3 +17,5 @@ jobs:
         run: dotnet restore .\BatchRunner\BatchRunner.csproj
       - name: Build
         run: dotnet build .\BatchRunner\BatchRunner.csproj -c Release
+      - name: Test
+        run: dotnet test .\BatchRunner.Tests\BatchRunner.Tests.csproj

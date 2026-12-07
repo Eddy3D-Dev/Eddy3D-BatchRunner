@@ -215,24 +215,27 @@ public class MainViewModel : ObservableObject
     {
         var foldersToAdd = new List<string>();
 
+        // A dropped folder is a case, or a study root holding one case per sub-folder (CaseScanner).
+        var caseFolders = new List<string>();
         foreach (var path in paths)
         {
-            var folderPath = File.Exists(path) ? Path.GetDirectoryName(path) : path;
-            
-            if (folderPath == null || !Directory.Exists(folderPath))
+            var dropped = File.Exists(path) ? Path.GetDirectoryName(path) : path;
+
+            if (dropped == null || !Directory.Exists(dropped))
             {
                 continue;
             }
 
-            // Check if there is a "Scripts" folder inside. If so, use that instead.
-            var scriptsPath = Path.Combine(folderPath, "Scripts");
-            if (Directory.Exists(scriptsPath))
-            {
-                folderPath = scriptsPath;
-            }
+            var found = CaseScanner.FindCaseFolders(dropped);
+            // No script anywhere: keep the folder itself, a finished case is still recognised by its logs.
+            caseFolders.AddRange(found.Count > 0 ? found : new[] { CaseScanner.ScriptsFolder(dropped) });
+        }
 
+        foreach (var folderPath in caseFolders)
+        {
             // Check if folder is already in the queue
-            if (Folders.Any(f => f.Path.Equals(folderPath, StringComparison.OrdinalIgnoreCase)))
+            if (Folders.Any(f => f.Path.Equals(folderPath, StringComparison.OrdinalIgnoreCase))
+                || foldersToAdd.Contains(folderPath, StringComparer.OrdinalIgnoreCase))
             {
                 continue;
             }
@@ -276,23 +279,10 @@ public class MainViewModel : ObservableObject
             {
                 folderName = resultInfo.Parent.Name;
             }
-            var batchFiles = new[]
-            {
-                "run_mesh.bat",
-                "symbolic_link_creator.bat",
-                "run_sim_all.bat",
-                "run_postprocess_U_all.bat",
-                "save_results_to_dataset.bat",
-                "delete_processor_folders.bat"
-            };
+            var batchFiles = CaseScanner.Scripts;
 
-            // Determine reference cores from run_mesh.bat
-            var refCores = 1;
-            var meshBat = Path.Combine(folderPath, "run_mesh.bat");
-            if (File.Exists(meshBat))
-            {
-                refCores = BatchFileParser.GetRequiredCores(meshBat);
-            }
+            // Cores for the whole folder: run_mesh.bat for a wind case, the config for an MRT variant.
+            var refCores = GetReferenceCores(folderPath);
 
             var jobs = new ObservableCollection<BatchJob>();
             
@@ -325,7 +315,7 @@ public class MainViewModel : ObservableObject
                     Path = folderPath,
                     Jobs = jobs,
                     Status = JobStatus.Queued,
-                    IsExpanded = true
+                    IsExpanded = foldersToAdd.Count <= 10 // a study of hundreds of variants opens collapsed
                 };
                 
                 Folders.Add(folder);
@@ -475,15 +465,7 @@ public class MainViewModel : ObservableObject
         {
             folderName = resultInfo.Parent.Name;
         }
-        var batchFiles = new[]
-        {
-            "run_mesh.bat",
-            "symbolic_link_creator.bat",
-            "run_sim_all.bat",
-            "run_postprocess_U_all.bat",
-            "save_results_to_dataset.bat",
-            "delete_processor_folders.bat"
-        };
+        var batchFiles = CaseScanner.Scripts;
 
         var jobs = new ObservableCollection<BatchJob>();
         var refCores = GetReferenceCores(folderPath);
@@ -660,22 +642,9 @@ public class MainViewModel : ObservableObject
         UpdateTaskbarState();
     }
 
-    private static int GetReferenceCores(string folderPath)
-    {
-        try
-        {
-            var meshBat = Path.Combine(folderPath, "run_mesh.bat");
-            if (File.Exists(meshBat))
-            {
-                return BatchFileParser.GetRequiredCores(meshBat);
-            }
-        }
-        catch
-        {
-            // ignore
-        }
-        return 1;
-    }
+    private int GetReferenceCores(string folderPath) =>
+        // _jobManager is still null while the saved queue loads
+        CaseScanner.ReferenceCores(folderPath, _jobManager?.TotalCores ?? CpuInfo.GetPhysicalCoreCount());
 
     private void FoldersOnCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
